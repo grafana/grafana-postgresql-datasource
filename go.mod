@@ -1,9 +1,10 @@
 module github.com/grafana/grafana-postgresql-datasource
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/grafana/grafana-plugin-sdk-go v0.303.1
+	github.com/grafana/sqlds/v5 v5.7.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/magefile/mage v1.17.2
 	github.com/stretchr/testify v1.12.1

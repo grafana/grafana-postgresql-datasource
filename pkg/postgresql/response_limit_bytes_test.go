@@ -48,8 +48,9 @@ func TestIntegrationResponseLimitBytes(t *testing.T) {
 	// limit is reached, deterministically, after this many rows.
 	expectedRows := int(responseLimitBytes) / rowWidthBytes
 
-	p, exe, err := newPostgres(t.Context(), "error", 1_000_000, responseLimitBytes, dsInfo, cnnstr, logger, backend.DataSourceInstanceSettings{})
+	pools, exe, err := newPostgres(t.Context(), "error", 1_000_000, responseLimitBytes, dsInfo, cnnstr, logger, backend.DataSourceInstanceSettings{})
 	require.NoError(t, err)
+	p := sharedPool(t, pools)
 
 	_, err = p.Exec(t.Context(), fmt.Sprintf(`
 		DROP TABLE IF EXISTS response_limit_bytes_test;

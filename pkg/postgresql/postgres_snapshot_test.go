@@ -165,11 +165,12 @@ func TestIntegrationPostgresSnapshots(t *testing.T) {
 
 			cnnstr := getCnnStr()
 
-			p, handler, err := newPostgres(t.Context(), "error", 10000, 0, dsInfo, cnnstr, logger, backend.DataSourceInstanceSettings{})
+			pools, handler, err := newPostgres(t.Context(), "error", 10000, 0, dsInfo, cnnstr, logger, backend.DataSourceInstanceSettings{})
 			require.NoError(t, err)
+			p := sharedPool(t, pools)
 
 			t.Cleanup(func() {
-				p.Close()
+				handler.Dispose()
 			})
 
 			sqlFilePath := filepath.Join("testdata", test.format, test.name+".sql")
