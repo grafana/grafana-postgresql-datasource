@@ -46,3 +46,7 @@ ci/
 .eslintcache
 
 .DS_Store
+
+# Integration test certificates
+/tests/integration/.certs/*
+!/tests/integration/.certs/.gitkeep

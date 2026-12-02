@@ -1,8 +1,9 @@
-package postgresql
+//go:build integration
+
+package integration
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
-	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
 	"github.com/grafana/grafana-plugin-sdk-go/experimental"
 	"github.com/stretchr/testify/require"
 
@@ -20,46 +20,7 @@ import (
 
 var updateGoldenFiles = false
 
-// These tests require a real postgres database:
-// - make devenv sources=postgres_tests
-// - either set the env variable GRAFANA_TEST_DB = postgres
-//   - or set `forceRun := true` below
-//
-// The tests require a PostgreSQL db named grafanadstest and a user/password grafanatest/grafanatest!
-// Use the docker/blocks/postgres_tests/docker-compose.yaml to spin up a
-// preconfigured Postgres server suitable for running these tests.
 func TestIntegrationPostgresSnapshots(t *testing.T) {
-	skipIntegrationTestInShortMode(t)
-
-	// the logic in this function is copied from postgres_tests.go
-	shouldRunTest := func() bool {
-		testDbName, present := os.LookupEnv("GRAFANA_TEST_DB")
-
-		if present && testDbName == "postgres" {
-			return true
-		}
-
-		return false
-	}
-
-	if !shouldRunTest() {
-		t.Skip()
-	}
-
-	getCnnStr := func() string {
-		host := os.Getenv("POSTGRES_HOST")
-		if host == "" {
-			host = "localhost"
-		}
-		port := os.Getenv("POSTGRES_PORT")
-		if port == "" {
-			port = "5432"
-		}
-
-		return fmt.Sprintf("user=grafanatest password=grafanatest host=%s port=%s dbname=grafanadstest sslmode=disable",
-			host, port)
-	}
-
 	sqlQueryCommentRe := regexp.MustCompile(`^-- (.+)\n`)
 
 	readSqlFile := func(path string) (string, string) {
@@ -135,59 +96,44 @@ func TestIntegrationPostgresSnapshots(t *testing.T) {
 		{format: "table", name: "time_group_compat_case2"},
 	}
 
-	for _, test := range tt {
-		require.True(t, test.format == "table" || test.format == "time_series")
-		t.Run(test.name, func(t *testing.T) {
-			origInterpolate := sqleng.Interpolate
-			t.Cleanup(func() {
-				sqleng.Interpolate = origInterpolate
+	forEachTarget(t, func(t *testing.T, tgt target) {
+		for _, test := range tt {
+			require.True(t, test.format == "table" || test.format == "time_series")
+			t.Run(test.name, func(t *testing.T) {
+				origInterpolate := sqleng.Interpolate
+				t.Cleanup(func() {
+					sqleng.Interpolate = origInterpolate
+				})
+
+				sqleng.Interpolate = func(query backend.DataQuery, timeRange backend.TimeRange, timeInterval string, sql string) string {
+					return sql
+				}
+
+				ds := newDatasource(t, instanceSettings(t, tgt, map[string]any{"maxOpenConns": 1}), 10000)
+
+				sqlFilePath := filepath.Join("testdata", test.format, test.name+".sql")
+				goldenFileName := filepath.Join(test.format, test.name+".golden")
+
+				rawSQL, sql := readSqlFile(sqlFilePath)
+
+				_, seedSQL, _ := strings.Cut(sql, "\n")
+				seedJSON, err := json.Marshal(map[string]string{"rawSql": seedSQL + ";\nSELECT 1", "format": "table"})
+				require.NoError(t, err)
+				seed, err := ds.QueryData(t.Context(), &backend.QueryDataRequest{
+					Queries: []backend.DataQuery{{JSON: seedJSON, RefID: "seed"}},
+				})
+				require.NoError(t, err)
+				require.NoError(t, seed.Responses["seed"].Error)
+
+				query := makeQuery(rawSQL, test.format)
+
+				result, err := ds.QueryData(t.Context(), &query)
+				require.Len(t, result.Responses, 1)
+				response, found := result.Responses["A"]
+				require.True(t, found)
+				require.NoError(t, err)
+				experimental.CheckGoldenJSONResponse(t, "testdata", goldenFileName, &response, updateGoldenFiles)
 			})
-
-			sqleng.Interpolate = func(query backend.DataQuery, timeRange backend.TimeRange, timeInterval string, sql string) string {
-				return sql
-			}
-
-			jsonData := sqleng.JsonData{
-				MaxOpenConns:        10,
-				MaxIdleConns:        2,
-				ConnMaxLifetime:     14400,
-				Timescaledb:         false,
-				Mode:                "disable",
-				ConfigurationMethod: "file-path",
-			}
-
-			dsInfo := sqleng.DataSourceInfo{
-				JsonData:                jsonData,
-				DecryptedSecureJSONData: map[string]string{},
-			}
-
-			logger := log.New()
-
-			cnnstr := getCnnStr()
-
-			p, handler, err := newPostgres(t.Context(), "error", 10000, 0, dsInfo, cnnstr, logger, backend.DataSourceInstanceSettings{})
-			require.NoError(t, err)
-
-			t.Cleanup(func() {
-				p.Close()
-			})
-
-			sqlFilePath := filepath.Join("testdata", test.format, test.name+".sql")
-			goldenFileName := filepath.Join(test.format, test.name+".golden")
-
-			rawSQL, sql := readSqlFile(sqlFilePath)
-
-			_, err = p.Exec(t.Context(), sql)
-			require.NoError(t, err)
-
-			query := makeQuery(rawSQL, test.format)
-
-			result, err := handler.QueryData(t.Context(), &query)
-			require.Len(t, result.Responses, 1)
-			response, found := result.Responses["A"]
-			require.True(t, found)
-			require.NoError(t, err)
-			experimental.CheckGoldenJSONResponse(t, "testdata", goldenFileName, &response, updateGoldenFiles)
-		})
-	}
+		}
+	})
 }
