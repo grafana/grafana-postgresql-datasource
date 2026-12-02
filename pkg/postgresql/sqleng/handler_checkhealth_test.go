@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -55,6 +57,37 @@ func TestErrToHealthCheckResult(t *testing.T) {
 			require.Nil(t, err)
 			assert.Equal(t, string(tt.want.JSONDetails), string(got.JSONDetails))
 			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestCheckHealthPingError(t *testing.T) {
+	pool, err := pgxpool.New(t.Context(), "postgres://grafana@127.0.0.1:1/grafana?connect_timeout=2")
+	if err != nil {
+		t.Fatalf("pgxpool.New() error = %v, want nil", err)
+	}
+	t.Cleanup(pool.Close)
+	handler := &DataSourceHandler{pool: pool, log: backend.NewLoggerWith("logger", "test"), userError: "internal error"}
+
+	tests := []struct {
+		name       string
+		user       *backend.User
+		wantPrefix string
+	}{
+		{name: "no user", user: nil, wantPrefix: "failed to connect to server - internal error"},
+		{name: "viewer", user: &backend.User{Role: "Viewer"}, wantPrefix: "failed to connect to server - internal error"},
+		{name: "admin", user: &backend.User{Role: "Admin"}, wantPrefix: "Network error: Failed to connect to the server"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &backend.CheckHealthRequest{PluginContext: backend.PluginContext{User: tt.user}}
+			got, err := handler.CheckHealth(t.Context(), req)
+			if err != nil {
+				t.Fatalf("CheckHealth(%s) error = %v, want nil", tt.name, err)
+			}
+			if got.Status != backend.HealthStatusError || !strings.HasPrefix(got.Message, tt.wantPrefix) {
+				t.Errorf("CheckHealth(%s) = %v %q, want %v with prefix %q", tt.name, got.Status, got.Message, backend.HealthStatusError, tt.wantPrefix)
+			}
 		})
 	}
 }
