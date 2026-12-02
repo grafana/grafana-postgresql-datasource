@@ -132,7 +132,6 @@ func NewInstanceSettings(logger log.Logger) datasource.InstanceFactoryFunc {
 			return "", err
 		}
 
-		// newPostgres reads the certificate files into the parsed pgx config, which each pool open copies.
 		defer tlsManager.cleanupCertFiles(tlsSettings)
 		cnnstr, err := generateConnectionString(dsInfo, tlsSettings, pgxlogger)
 		if err != nil {
