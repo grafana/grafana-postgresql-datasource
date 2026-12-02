@@ -391,6 +391,8 @@ func (e *DataSourceHandler) processFrame(frame *data.Frame, qm *dataQueryModel, 
 
 		tsSchema := frame.TimeSeriesSchema()
 		if tsSchema.Type == data.TimeSeriesTypeLong {
+			limit := longToWideCellLimit()
+			var err error
 			// Observe before the conversion, because a conversion that exhausts memory never returns.
 			if rows, fields, ok := wideShape(frame, tsSchema); ok {
 				cells := rows * fields
@@ -399,10 +401,14 @@ func (e *DataSourceHandler) processFrame(frame *data.Frame, qm *dataQueryModel, 
 				if cells >= largeLongToWideCells {
 					logger.Warn("Large long-to-wide conversion", "refId", queryResult.refID, "rows", rows, "fields", fields, "cells", cells)
 				}
+				if limit > 0 && cells > limit {
+					err = fmt.Errorf("%w: %d rows and %d fields exceed the limit of %d cells", data.ErrorWideFrameTooLarge, rows, fields, limit)
+				}
 			}
-			var err error
 			originalData := frame
-			frame, err = data.LongToWideWithLimit(frame, qm.FillMissing, longToWideCellLimit())
+			if err == nil {
+				frame, err = data.LongToWideWithLimit(frame, qm.FillMissing, limit)
+			}
 			if err != nil {
 				if errors.Is(err, data.ErrorWideFrameTooLarge) {
 					longToWideRejections.WithLabelValues(pluginType).Inc()

@@ -117,9 +117,7 @@ func writeFactor(h *maphash.Hash, v any) bool {
 	case bool:
 		_, _ = h.WriteString(strconv.FormatBool(f))
 	case *bool:
-		if f != nil {
-			_, _ = h.WriteString(strconv.FormatBool(*f))
-		}
+		_, _ = h.WriteString(strconv.FormatBool(f != nil && *f))
 	default:
 		return false
 	}

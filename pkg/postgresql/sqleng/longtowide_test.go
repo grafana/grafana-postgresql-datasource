@@ -71,6 +71,9 @@ func TestWideShapeMatchesLongToWide(t *testing.T) {
 	second := make([]*float64, twoValues.Rows())
 	twoValues.Fields = append(twoValues.Fields, data.NewField("other", nil, second))
 
+	nullableBool := longFrame(4, 1, false)
+	nullableBool.Fields[1] = data.NewField("metric", nil, []*bool{new(false), nil, new(true), nil})
+
 	tests := []struct {
 		name  string
 		frame *data.Frame
@@ -79,6 +82,7 @@ func TestWideShapeMatchesLongToWide(t *testing.T) {
 		{name: "sparse", frame: longFrame(5, 4, false)},
 		{name: "two value fields", frame: twoValues},
 		{name: "one row", frame: longFrame(1, 1, false)},
+		{name: "nullable bool factor", frame: nullableBool},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,7 +153,7 @@ func TestProcessFrameLongToWideCellLimit(t *testing.T) {
 		res := runProcessFrame(t, longFrame(4, 3, false), seriesQueryModel(), backend.Logger)
 
 		require.ErrorIs(t, res.Error, data.ErrorWideFrameTooLarge)
-		assert.ErrorContains(t, res.Error, "exceed the limit of 10 cells")
+		assert.ErrorContains(t, res.Error, "12 rows and 5 fields exceed the limit of 10 cells")
 		assert.ErrorContains(t, res.Error, envLongToWideCellLimit)
 		assert.Equal(t, backend.ErrorSourceDownstream, res.ErrorSource)
 		assert.Equal(t, rejections+1, rejectionCount(t))
