@@ -1,11 +1,13 @@
 package postgresql
 
 import (
+	"crypto/tls"
 	"fmt"
 	"os"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
 	"github.com/grafana/grafana-postgresql-datasource/pkg/postgresql/sqleng"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var validateCertFunc = validateCertFilePaths
@@ -133,6 +135,31 @@ func (m *TLSManager) cleanupCertFiles(tlsConfig tlsSettings) {
 			m.logger.Debug("Successfully removed file", "type", file.name, "path", file.path)
 		}
 	}
+}
+
+// pinClientCertificate keeps the file-content client pair in memory, because pgx reads
+// sslcert and sslkey at each TLS handshake and cleanupCertFiles deletes those files.
+func pinClientCertificate(conf *pgconn.Config, dsInfo sqleng.DataSourceInfo) error {
+	certPEM := dsInfo.DecryptedSecureJSONData["tlsClientCert"]
+	keyPEM := dsInfo.DecryptedSecureJSONData["tlsClientKey"]
+	if dsInfo.JsonData.Mode == "disable" || dsInfo.JsonData.ConfigurationMethod != "file-content" || certPEM == "" || keyPEM == "" {
+		return nil
+	}
+
+	cert, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
+	if err != nil {
+		return fmt.Errorf("load TLS client certificate: %w", err)
+	}
+	certs := []tls.Certificate{cert}
+	if conf.TLSConfig != nil {
+		conf.TLSConfig.Certificates = certs
+	}
+	for _, fallback := range conf.Fallbacks {
+		if fallback.TLSConfig != nil {
+			fallback.TLSConfig.Certificates = certs
+		}
+	}
+	return nil
 }
 
 // validateCertFilePaths validates the existence of configured certificate file paths.
