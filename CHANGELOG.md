@@ -1,5 +1,12 @@
 # Changelog
 
+## [14.1.0](https://github.com/grafana/grafana-postgresql-datasource/compare/v14.0.0...v14.1.0) (2026-12-03)
+
+
+### 🎉 Features
+
+* **timeseries:** add a cells metric and an opt-in long-to-wide cell limit ([#217](https://github.com/grafana/grafana-postgresql-datasource/issues/217)) ([9ee778a](https://github.com/grafana/grafana-postgresql-datasource/commit/9ee778ad7b6050b94710b5569d17e63dd361f5c6))
+
 ## [14.0.0](https://github.com/grafana/grafana-postgresql-datasource/compare/v13.0.7...v14.0.0) (2026-12-02)
 
 
