@@ -225,9 +225,10 @@ func TestIntegrationPostgres(t *testing.T) {
 
 	cnnstr := postgresTestDBConnString()
 
-	p, exe, err := newPostgres(t.Context(), "error", 10000, 0, dsInfo, cnnstr, logger, backend.DataSourceInstanceSettings{})
+	pools, exe, err := newPostgres(t.Context(), "error", 10000, 0, dsInfo, cnnstr, logger, backend.DataSourceInstanceSettings{})
 
 	require.NoError(t, err)
+	p := sharedPool(t, pools)
 
 	fromStart := time.Date(2018, 3, 15, 13, 0, 0, 0, time.UTC).In(time.Local)
 
@@ -1577,10 +1578,10 @@ func TestIntegrationPostgres(t *testing.T) {
 		cnnstr := postgresTestDBConnString()
 		require.NotContains(t, cnnstr, "password=", "Make sure that password is not in the connection string")
 
-		pgpassPool, _, err := newPostgres(t.Context(), "error", 10000, 0, dsInfo, cnnstr, logger, backend.DataSourceInstanceSettings{})
+		pgpassPools, _, err := newPostgres(t.Context(), "error", 10000, 0, dsInfo, cnnstr, logger, backend.DataSourceInstanceSettings{})
 		require.NoError(t, err)
 
-		_, err = pgpassPool.Query(t.Context(), "SELECT 1") // Test connection
+		_, err = sharedPool(t, pgpassPools).Query(t.Context(), "SELECT 1") // Test connection
 		require.NoError(t, err)
 	})
 }

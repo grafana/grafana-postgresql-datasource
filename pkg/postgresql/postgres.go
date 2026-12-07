@@ -19,9 +19,10 @@ import (
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
 	"github.com/grafana/grafana-postgresql-datasource/pkg/postgresql/sqleng"
+	"github.com/grafana/sqlds/v5/pool"
 )
 
-func newPostgres(ctx context.Context, userFacingDefaultError string, rowLimit int64, responseLimitBytes int64, dsInfo sqleng.DataSourceInfo, cnnstr string, logger log.Logger, settings backend.DataSourceInstanceSettings) (*pgxpool.Pool, *sqleng.DataSourceHandler, error) {
+func newPostgres(ctx context.Context, userFacingDefaultError string, rowLimit int64, responseLimitBytes int64, dsInfo sqleng.DataSourceInfo, cnnstr string, logger log.Logger, settings backend.DataSourceInstanceSettings) (*pool.Manager[struct{}, *pgxpool.Pool], *sqleng.DataSourceHandler, error) {
 	pgxConf, err := pgxpool.ParseConfig(cnnstr)
 	if err != nil {
 		logger.Error("postgres config creation failed", "error", err)
@@ -60,21 +61,25 @@ func newPostgres(ctx context.Context, userFacingDefaultError string, rowLimit in
 	queryResultTransformer := postgresQueryResultTransformer{}
 	applyPoolConfig(pgxConf, config.DSInfo.JsonData)
 
-	p, err := pgxpool.NewWithConfig(ctx, pgxConf)
-	if err != nil {
-		logger.Error("Failed connecting to Postgres", "err", err)
-		return nil, nil, err
+	openPool := func(ctx context.Context, _ struct{}) (*pgxpool.Pool, error) {
+		return pgxpool.NewWithConfig(ctx, pgxConf.Copy())
 	}
+	closePool := func(p *pgxpool.Pool) error {
+		p.Close()
+		return nil
+	}
+	pools := pool.New(openPool, closePool, pool.Options{})
 
-	handler, err := sqleng.NewQueryDataHandler(userFacingDefaultError, p, config, &queryResultTransformer, newPostgresMacroEngine(dsInfo.JsonData.Timescaledb),
+	handler, err := sqleng.NewQueryDataHandler(userFacingDefaultError, pools, config, &queryResultTransformer, newPostgresMacroEngine(dsInfo.JsonData.Timescaledb),
 		logger)
 	if err != nil {
+		_ = pools.Close()
 		logger.Error("Failed connecting to Postgres", "err", err)
 		return nil, nil, err
 	}
 
 	logger.Debug("Successfully connected to Postgres")
-	return p, handler, nil
+	return pools, handler, nil
 }
 
 func NewInstanceSettings(logger log.Logger) datasource.InstanceFactoryFunc {
@@ -127,7 +132,6 @@ func NewInstanceSettings(logger log.Logger) datasource.InstanceFactoryFunc {
 			return "", err
 		}
 
-		// Ensure cleanupCertFiles is called after the connection is opened
 		defer tlsManager.cleanupCertFiles(tlsSettings)
 		cnnstr, err := generateConnectionString(dsInfo, tlsSettings, pgxlogger)
 		if err != nil {
