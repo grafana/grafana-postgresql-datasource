@@ -29,6 +29,10 @@ func newPostgres(ctx context.Context, userFacingDefaultError string, rowLimit in
 		return nil, nil, fmt.Errorf("postgres config creation failed")
 	}
 
+	if err := pinClientCertificate(&pgxConf.ConnConfig.Config, dsInfo); err != nil {
+		return nil, nil, err
+	}
+
 	proxyClient, err := settings.ProxyClient(ctx)
 	if err != nil {
 		logger.Error("postgres proxy creation failed", "error", err)
