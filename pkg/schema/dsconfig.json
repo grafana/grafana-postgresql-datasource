@@ -210,8 +210,7 @@
         "multiline": true,
         "rows": 7,
         "placeholder": "-----BEGIN CERTIFICATE-----"
-      },
-      "requiredWhen": "jsonData_sslmode != 'disable' && jsonData_tlsConfigurationMethod == 'file-content' && secureJsonData_tlsClientKey != null && secureJsonData_tlsClientKey != ''"
+      }
     },
     {
       "id": "secureJsonData_tlsCACert",
@@ -243,8 +242,7 @@
         "multiline": true,
         "rows": 7,
         "placeholder": "-----BEGIN RSA PRIVATE KEY-----"
-      },
-      "requiredWhen": "jsonData_sslmode != 'disable' && jsonData_tlsConfigurationMethod == 'file-content' && secureJsonData_tlsClientCert != null && secureJsonData_tlsClientCert != ''"
+      }
     },
     {
       "id": "jsonData_postgresVersion",
@@ -493,6 +491,13 @@
   "instructions": [
     {
       "msg": "Use the plugin type grafana-postgresql-datasource for new provisioning. The legacy plugin ID postgres is an alias.",
+      "tags": [
+        "llm",
+        "provisioning"
+      ]
+    },
+    {
+      "msg": "For client certificate authentication, use tlsConfigurationMethod file-path with sslCertFile and sslKeyFile instead of inline tlsClientCert and tlsClientKey.",
       "tags": [
         "llm",
         "provisioning"
