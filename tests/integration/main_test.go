@@ -54,7 +54,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	for _, name := range []string{"ca.crt", "other-ca.crt"} {
+	for _, name := range []string{"ca.crt", "other-ca.crt", "client.crt", "client.key"} {
 		if _, err := os.Stat(filepath.Join(".certs", name)); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

@@ -23,12 +23,12 @@ func TestIntegrationPoolLifecycle(t *testing.T) {
 
 		newPoolDatasource := func(t *testing.T) datasourceHandler {
 			t.Helper()
-			terminateBackends(t, setup)
+			terminateBackends(t, setup, poolRole)
 			checkGoroutineLeaks(t)
 			t.Cleanup(func() {
 				var n int
 				if !waitFor(t, 10*time.Second, func() bool {
-					n = backendCount(t, setup)
+					n = backendCount(t, setup, poolRole)
 					return n == 0
 				}) {
 					t.Errorf("Dispose() left %d server connections, want 0", n)
@@ -129,7 +129,7 @@ func TestIntegrationPoolLifecycle(t *testing.T) {
 					t.Fatalf("QueryData(2 x %q) response %s error = %v, want nil", sql, refID, r.Error)
 				}
 			}
-			if n := backendCount(t, setup); n < 1 {
+			if n := backendCount(t, setup, poolRole); n < 1 {
 				t.Fatalf("QueryData(2 x %q) left %d server connections, want >= 1", sql, n)
 			}
 
@@ -137,7 +137,7 @@ func TestIntegrationPoolLifecycle(t *testing.T) {
 
 			var n int
 			if !waitFor(t, 10*time.Second, func() bool {
-				n = backendCount(t, setup)
+				n = backendCount(t, setup, poolRole)
 				return n == 0
 			}) {
 				t.Errorf("Dispose() left %d server connections, want 0", n)
@@ -150,11 +150,11 @@ func TestIntegrationPoolLifecycle(t *testing.T) {
 			if r := query(t, ds, "table", "SELECT 1"); r.Error != nil {
 				t.Fatalf("QueryData(%q) error = %v, want nil", "SELECT 1", r.Error)
 			}
-			if n := backendCount(t, setup); n < 1 {
+			if n := backendCount(t, setup, poolRole); n < 1 {
 				t.Fatalf("backendCount(%s) after QueryData(%q) = %d, want >= 1", poolRole, "SELECT 1", n)
 			}
 
-			terminateBackends(t, setup)
+			terminateBackends(t, setup, poolRole)
 
 			_, _ = ds.QueryData(t.Context(), queryRequest(t, "SELECT 1"))
 
@@ -229,13 +229,13 @@ $$`
 	}
 }
 
-func backendCount(t testing.TB, setup *pgxpool.Pool) int {
+func backendCount(t testing.TB, setup *pgxpool.Pool, role string) int {
 	t.Helper()
 	var n int
 	// t.Cleanup calls this after t.Context is cancelled.
 	ctx := context.WithoutCancel(t.Context())
-	if err := setup.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE usename = $1", poolRole).Scan(&n); err != nil {
-		t.Fatalf("backendCount(%s) error = %v, want nil", poolRole, err)
+	if err := setup.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE usename = $1", role).Scan(&n); err != nil {
+		t.Fatalf("backendCount(%s) error = %v, want nil", role, err)
 	}
 	return n
 }
@@ -269,18 +269,18 @@ func waitFor(t testing.TB, timeout time.Duration, cond func() bool) bool {
 	}
 }
 
-func terminateBackends(t testing.TB, setup *pgxpool.Pool) {
+func terminateBackends(t testing.TB, setup *pgxpool.Pool, role string) {
 	t.Helper()
-	if _, err := setup.Exec(t.Context(), "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", poolRole); err != nil {
-		t.Fatalf("pg_terminate_backend(%s) error = %v, want nil", poolRole, err)
+	if _, err := setup.Exec(t.Context(), "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", role); err != nil {
+		t.Fatalf("pg_terminate_backend(%s) error = %v, want nil", role, err)
 	}
 
 	var n int
 	if !waitFor(t, 10*time.Second, func() bool {
-		n = backendCount(t, setup)
+		n = backendCount(t, setup, role)
 		return n == 0
 	}) {
-		t.Fatalf("pg_terminate_backend(%s) left %d server connections, want 0", poolRole, n)
+		t.Fatalf("pg_terminate_backend(%s) left %d server connections, want 0", role, n)
 	}
 }
 

@@ -2,7 +2,8 @@
 set -eu
 
 out=/certs
-if [ -f "$out/ca.crt" ] && [ -f "$out/server.crt" ] && [ -f "$out/server.key" ] && [ -f "$out/other-ca.crt" ]; then
+if [ -f "$out/ca.crt" ] && [ -f "$out/server.crt" ] && [ -f "$out/server.key" ] && [ -f "$out/other-ca.crt" ] &&
+	[ -f "$out/client.crt" ] && [ -f "$out/client.key" ]; then
 	exit 0
 fi
 
@@ -19,20 +20,24 @@ new_ca() {
 new_ca ca grafana-integration-ca
 new_ca other-ca grafana-integration-other-ca
 
-openssl req -newkey rsa:2048 -nodes -subj /CN=localhost \
-	-keyout "$work/server.key" -out "$work/server.csr"
-printf '%s\n' \
-	basicConstraints=CA:FALSE \
-	keyUsage=critical,digitalSignature,keyEncipherment \
-	extendedKeyUsage=serverAuth \
-	subjectAltName=DNS:localhost,IP:127.0.0.1 >"$work/server.ext"
-openssl x509 -req -in "$work/server.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" \
-	-CAcreateserial -days 3650 -extfile "$work/server.ext" -out "$work/server.crt"
+new_cert() {
+	name=$1
+	cn=$2
+	shift 2
+	openssl req -newkey rsa:2048 -nodes -subj "/CN=$cn" \
+		-keyout "$work/$name.key" -out "$work/$name.csr"
+	printf '%s\n' basicConstraints=CA:FALSE keyUsage=critical,digitalSignature,keyEncipherment "$@" >"$work/$name.ext"
+	openssl x509 -req -in "$work/$name.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" \
+		-CAcreateserial -days 3650 -extfile "$work/$name.ext" -out "$work/$name.crt"
+}
+
+new_cert server localhost extendedKeyUsage=serverAuth subjectAltName=DNS:localhost,IP:127.0.0.1
+new_cert client cert_auth extendedKeyUsage=clientAuth
 
 owner=$(stat -c %u:%g "$out")
-for f in ca.crt other-ca.crt server.crt server.key; do
+for f in ca.crt other-ca.crt server.crt server.key client.crt client.key; do
 	cp "$work/$f" "$out/$f"
 	chown "$owner" "$out/$f"
 	chmod 0644 "$out/$f"
 done
-chmod 0600 "$out/server.key"
+chmod 0600 "$out/server.key" "$out/client.key"
