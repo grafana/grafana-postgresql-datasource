@@ -1,16 +1,29 @@
 package postgresql
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
+	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
+	"github.com/grafana/grafana-plugin-sdk-go/config"
 	"github.com/grafana/grafana-postgresql-datasource/pkg/postgresql/sqleng"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -262,4 +275,151 @@ func TestTLSManager_CleanupCertFiles(t *testing.T) {
 	assert.NoFileExists(t, rootCertFile)
 	assert.NoFileExists(t, clientCertFile)
 	assert.NoFileExists(t, clientKeyFile)
+}
+
+func TestNewInstanceSettings_FileContentClientCertificate(t *testing.T) {
+	certPEM, keyPEM := selfSignedPEM(t)
+	addr := servePostgresRequiringClientCert(t)
+
+	ctx := config.WithGrafanaConfig(t.Context(), config.NewGrafanaCfg(map[string]string{
+		config.SQLMaxOpenConnsDefault:           "1",
+		config.SQLMaxIdleConnsDefault:           "1",
+		config.SQLMaxConnLifetimeSecondsDefault: "60",
+		config.SQLRowLimit:                      "100",
+		config.UserFacingDefaultError:           "error",
+	}))
+	settings := backend.DataSourceInstanceSettings{
+		URL:      addr,
+		User:     "grafana",
+		JSONData: []byte(`{"database":"grafana","sslmode":"require","tlsConfigurationMethod":"file-content"}`),
+		DecryptedSecureJSONData: map[string]string{
+			"tlsClientCert": certPEM,
+			"tlsClientKey":  keyPEM,
+		},
+	}
+
+	instance, err := NewInstanceSettings(log.New())(ctx, settings)
+	require.NoError(t, err)
+	handler, ok := instance.(*sqleng.DataSourceHandler)
+	require.True(t, ok)
+	t.Cleanup(handler.Dispose)
+
+	require.NoError(t, handler.Ping(ctx))
+}
+
+func TestPinClientCertificate(t *testing.T) {
+	certPEM, keyPEM := selfSignedPEM(t)
+	pair := map[string]string{"tlsClientCert": certPEM, "tlsClientKey": keyPEM}
+	tests := []struct {
+		name       string
+		jsonData   sqleng.JsonData
+		secure     map[string]string
+		wantPinned bool
+	}{
+		{"file-content with prefer", sqleng.JsonData{Mode: "prefer", ConfigurationMethod: "file-content"}, pair, true},
+		{"file-content with allow", sqleng.JsonData{Mode: "allow", ConfigurationMethod: "file-content"}, pair, true},
+		{"file-content without a client pair", sqleng.JsonData{Mode: "require", ConfigurationMethod: "file-content"}, map[string]string{"tlsCACert": certPEM}, false},
+		{"file-path", sqleng.JsonData{Mode: "require", ConfigurationMethod: "file-path"}, pair, false},
+		{"disabled with a stale pair", sqleng.JsonData{Mode: "disable", ConfigurationMethod: "file-content"}, map[string]string{"tlsClientCert": "stale", "tlsClientKey": "stale"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			conf, err := pgconn.ParseConfig("host=localhost sslmode=" + tc.jsonData.Mode)
+			require.NoError(t, err)
+
+			err = pinClientCertificate(conf, sqleng.DataSourceInfo{JsonData: tc.jsonData, DecryptedSecureJSONData: tc.secure})
+			require.NoError(t, err)
+
+			configs := []*tls.Config{conf.TLSConfig}
+			for _, fallback := range conf.Fallbacks {
+				configs = append(configs, fallback.TLSConfig)
+			}
+			for _, c := range configs {
+				if c != nil {
+					assert.Equal(t, tc.wantPinned, len(c.Certificates) == 1)
+				}
+			}
+		})
+	}
+}
+
+func servePostgresRequiringClientCert(t *testing.T) string {
+	t.Helper()
+	certPEM, keyPEM := selfSignedPEM(t)
+	serverCert, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
+	require.NoError(t, err)
+	tlsConfig := &tls.Config{Certificates: []tls.Certificate{serverCert}, ClientAuth: tls.RequireAnyClientCert}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		_ = ln.Close()
+		wg.Wait()
+	})
+	wg.Go(func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Go(func() { servePostgresTLS(conn, tlsConfig) })
+		}
+	})
+	return ln.Addr().String()
+}
+
+func servePostgresTLS(conn net.Conn, tlsConfig *tls.Config) {
+	defer func() { _ = conn.Close() }()
+	if _, err := pgproto3.NewBackend(conn, conn).ReceiveStartupMessage(); err != nil {
+		return
+	}
+	if _, err := conn.Write([]byte("S")); err != nil {
+		return
+	}
+	tlsConn := tls.Server(conn, tlsConfig)
+	if err := tlsConn.Handshake(); err != nil {
+		return
+	}
+	backend := pgproto3.NewBackend(tlsConn, tlsConn)
+	if _, err := backend.ReceiveStartupMessage(); err != nil {
+		return
+	}
+	backend.Send(&pgproto3.AuthenticationOk{})
+	backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+	if err := backend.Flush(); err != nil {
+		return
+	}
+	for {
+		msg, err := backend.Receive()
+		if err != nil {
+			return
+		}
+		if _, ok := msg.(*pgproto3.Query); !ok {
+			return
+		}
+		backend.Send(&pgproto3.EmptyQueryResponse{})
+		backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+		if err := backend.Flush(); err != nil {
+			return
+		}
+	}
+}
+
+func selfSignedPEM(t *testing.T) (certPEM, keyPEM string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "grafana"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})),
+		string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
 }

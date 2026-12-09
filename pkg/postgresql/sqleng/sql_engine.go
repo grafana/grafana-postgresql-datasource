@@ -21,6 +21,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/grafana/sqlds/v5/pool"
 )
 
 // MetaKeyExecutedQueryString is the key where the executed query should get stored
@@ -93,7 +95,7 @@ type DataSourceHandler struct {
 	rowLimit               int64
 	responseLimitBytes     int64
 	userError              string
-	pool                   *pgxpool.Pool
+	pools                  *pool.Manager[struct{}, *pgxpool.Pool]
 }
 
 type QueryJson struct {
@@ -118,7 +120,7 @@ func (e *DataSourceHandler) TransformQueryError(logger log.Logger, err error) er
 	return e.queryResultTransformer.TransformQueryError(logger, err)
 }
 
-func NewQueryDataHandler(userFacingDefaultError string, p *pgxpool.Pool, config DataPluginConfiguration, queryResultTransformer SqlQueryResultTransformer,
+func NewQueryDataHandler(userFacingDefaultError string, pools *pool.Manager[struct{}, *pgxpool.Pool], config DataPluginConfiguration, queryResultTransformer SqlQueryResultTransformer,
 	macroEngine SQLMacroEngine, log log.Logger) (*DataSourceHandler, error) {
 	queryDataHandler := DataSourceHandler{
 		queryResultTransformer: queryResultTransformer,
@@ -139,7 +141,7 @@ func NewQueryDataHandler(userFacingDefaultError string, p *pgxpool.Pool, config 
 		queryDataHandler.metricColumnTypes = config.MetricColumnTypes
 	}
 
-	queryDataHandler.pool = p
+	queryDataHandler.pools = pools
 	return &queryDataHandler, nil
 }
 
@@ -151,15 +153,17 @@ type DBDataResponse struct {
 func (e *DataSourceHandler) Dispose() {
 	e.log.Debug("Disposing DB...")
 
-	if e.pool != nil {
-		e.pool.Close()
+	if e.pools != nil {
+		_ = e.pools.Close()
 	}
 
 	e.log.Debug("DB disposed")
 }
 
 func (e *DataSourceHandler) Ping(ctx context.Context) error {
-	return e.pool.Ping(ctx)
+	return e.pools.With(ctx, struct{}{}, func(p *pgxpool.Pool) error {
+		return p.Ping(ctx)
+	})
 }
 
 func (e *DataSourceHandler) QueryData(ctx context.Context, req *backend.QueryDataRequest) (*backend.QueryDataResponse, error) {
@@ -210,7 +214,18 @@ func (e *DataSourceHandler) QueryData(ctx context.Context, req *backend.QueryDat
 // descriptions of the first row-returning result, which the caller needs to
 // build the query model.
 func (e *DataSourceHandler) queryToDataFrame(ctx context.Context, query string) (*data.Frame, []pgconn.FieldDescription, error) {
-	c, err := e.pool.Acquire(ctx)
+	var frame *data.Frame
+	var fds []pgconn.FieldDescription
+	err := e.pools.With(ctx, struct{}{}, func(p *pgxpool.Pool) error {
+		var err error
+		frame, fds, err = e.queryPool(ctx, p, query)
+		return err
+	})
+	return frame, fds, err
+}
+
+func (e *DataSourceHandler) queryPool(ctx context.Context, p *pgxpool.Pool, query string) (*data.Frame, []pgconn.FieldDescription, error) {
+	c, err := p.Acquire(ctx)
 	if err != nil {
 		return nil, nil, backend.DownstreamErrorf("failed to acquire connection: %w", err)
 	}
@@ -350,11 +365,13 @@ func (e *DataSourceHandler) processFrame(frame *data.Frame, qm *dataQueryModel, 
 	// This assures 1) our visualization doesn't display unwanted empty fields, and also that 2)
 	// additionally-needed frame data stays intact and is correctly passed to our visulization.
 	if frame.Rows() == 0 {
+		observeResponseCells(0)
 		frame.Fields = []*data.Field{}
 		queryResult.dataResponse.Frames = data.Frames{frame}
 		ch <- queryResult
 		return
 	}
+	observed := false
 
 	if err := convertSQLTimeColumnsToEpochMS(frame, qm); err != nil {
 		e.handleQueryError("converting time columns failed", err, qm.InterpolatedQuery, backend.ErrorSourceDownstream, ch, queryResult)
@@ -389,10 +406,29 @@ func (e *DataSourceHandler) processFrame(frame *data.Frame, qm *dataQueryModel, 
 
 		tsSchema := frame.TimeSeriesSchema()
 		if tsSchema.Type == data.TimeSeriesTypeLong {
+			limit := longToWideCellLimit()
 			var err error
+			// Observe before the conversion, because a conversion that exhausts memory never returns.
+			if rows, fields, ok := wideShape(frame, tsSchema); ok {
+				cells := rows * fields
+				observeResponseCells(cells)
+				observed = true
+				if cells >= largeLongToWideCells {
+					logger.Warn("Large long-to-wide conversion", "refId", queryResult.refID, "rows", rows, "fields", fields, "cells", cells)
+				}
+				if limit > 0 && cells > limit {
+					err = fmt.Errorf("%w: %d rows and %d fields exceed the limit of %d cells", data.ErrorWideFrameTooLarge, rows, fields, limit)
+				}
+			}
 			originalData := frame
-			frame, err = data.LongToWide(frame, qm.FillMissing)
+			if err == nil {
+				frame, err = data.LongToWideWithLimit(frame, qm.FillMissing, limit)
+			}
 			if err != nil {
+				if errors.Is(err, data.ErrorWideFrameTooLarge) {
+					longToWideRejections.WithLabelValues(pluginType).Inc()
+					err = fmt.Errorf("%w (set %s to change the limit)", err, envLongToWideCellLimit)
+				}
 				e.handleQueryError("failed to convert long to wide series when converting from dataframe", err, qm.InterpolatedQuery, backend.ErrorSourceDownstream, ch, queryResult)
 				return
 			}
@@ -417,6 +453,9 @@ func (e *DataSourceHandler) processFrame(frame *data.Frame, qm *dataQueryModel, 
 		}
 	}
 
+	if !observed {
+		observeResponseCells(int64(frame.Rows()) * int64(len(frame.Fields)))
+	}
 	queryResult.dataResponse.Frames = data.Frames{frame}
 	ch <- queryResult
 }
