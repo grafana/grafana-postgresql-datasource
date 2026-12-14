@@ -16,7 +16,7 @@ func (e *DataSourceHandler) CheckHealth(ctx context.Context, req *backend.CheckH
 	err := e.Ping(ctx)
 	if err != nil {
 		logCheckHealthError(ctx, e.dsInfo, err)
-		if strings.EqualFold(req.PluginContext.User.Role, "Admin") {
+		if user := req.PluginContext.User; user != nil && strings.EqualFold(user.Role, "Admin") {
 			return ErrToHealthCheckResult(err)
 		}
 		errResponse := &backend.CheckHealthResult{
