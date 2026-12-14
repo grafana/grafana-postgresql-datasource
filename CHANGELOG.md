@@ -1,5 +1,12 @@
 # Changelog
 
+## [14.1.1](https://github.com/grafana/grafana-postgresql-datasource/compare/v14.1.0...v14.1.1) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* return the connection error from a health check with no user ([#228](https://github.com/grafana/grafana-postgresql-datasource/issues/228)) ([0d4ad81](https://github.com/grafana/grafana-postgresql-datasource/commit/0d4ad813d64dc29be21dd2fce40d540b66a84b34))
+
 ## [14.1.0](https://github.com/grafana/grafana-postgresql-datasource/compare/v14.0.0...v14.1.0) (2026-12-08)
 
 
