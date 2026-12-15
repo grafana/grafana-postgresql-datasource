@@ -1,0 +1,73 @@
+name: postgresql-integration
+
+x-server: &server
+  environment:
+    POSTGRES_USER: grafanatest
+    POSTGRES_PASSWORD: grafanatest
+    POSTGRES_DB: grafanadstest
+  entrypoint: ["/bin/sh", "/tls-entrypoint.sh"]
+  command: >-
+    -c max_connections=200 -c ssl=on -c ssl_cert_file=/tmp/tls/server.crt -c ssl_key_file=/tmp/tls/server.key
+    -c ssl_ca_file=/certs/ca.crt -c hba_file=/pg_hba.conf
+  volumes:
+    - ./tls-entrypoint.sh:/tls-entrypoint.sh:ro
+    - ./pg_hba.conf:/pg_hba.conf:ro
+    - ./.certs:/certs:ro
+  healthcheck:
+    # The TCP check stays false while the image runs its init scripts on the socket-only server.
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U grafanatest -d grafanadstest"]
+    interval: 1s
+    retries: 120
+  depends_on:
+    certs:
+      condition: service_completed_successfully
+
+services:
+  certs:
+    image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    entrypoint: ["/bin/sh", "/gen-certs.sh"]
+    volumes:
+      - ./gen-certs.sh:/gen-certs.sh:ro
+      - ./.certs:/certs
+
+  postgres-14:
+    <<: *server
+    image: postgres:14@sha256:c0e9c0e9bac7e4c1834b698217a03ee5c708de30d313c84a506972de0e24b059
+    ports:
+      - 127.0.0.1:35414:5432
+
+  postgres-15:
+    <<: *server
+    image: postgres:15@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd
+    ports:
+      - 127.0.0.1:35415:5432
+
+  postgres-16:
+    <<: *server
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    ports:
+      - 127.0.0.1:35416:5432
+
+  postgres-17:
+    <<: *server
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    ports:
+      - 127.0.0.1:35417:5432
+
+  postgres-18:
+    <<: *server
+    image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    ports:
+      - 127.0.0.1:35418:5432
+
+  postgres-19:
+    <<: *server
+    image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    ports:
+      - 127.0.0.1:35419:5432
+
+  timescaledb-pg18:
+    <<: *server
+    image: timescale/timescaledb:latest-pg18@sha256:6b38681d5832254df944b5af2afaaacbe624fe51d6a3027d0a6413da4240eedf
+    ports:
+      - 127.0.0.1:35518:5432

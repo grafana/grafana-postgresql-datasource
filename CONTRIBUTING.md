@@ -77,6 +77,21 @@ npm run server
 npm run e2e
 ```
 
+## Integration tests
+
+The integration tests run the plugin backend against PostgreSQL 14 to 19 and TimescaleDB. Docker must be running.
+
+```shell
+docker compose -f tests/integration/docker-compose.yaml up -d --wait
+go test -race -tags integration -count=1 -timeout 5m ./tests/integration/...
+```
+
+To stop the servers and remove their data:
+
+```shell
+docker compose -f tests/integration/docker-compose.yaml down -v
+```
+
 ## Release
 
 Releases are automated with [release-please](https://github.com/googleapis/release-please). The version number and the changelog both come from commit messages, so there is nothing to edit by hand.

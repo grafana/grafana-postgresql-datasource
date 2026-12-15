@@ -6,6 +6,12 @@
       "description": "Use chore(deps) for all updates so release-please keeps dependency bumps out of the changelog",
       "matchPackageNames": ["*"],
       "semanticCommitType": "chore"
+    },
+    {
+      "description": "Keep each integration test server on its major. A person adds a new major by hand.",
+      "matchFileNames": ["tests/integration/docker-compose.yaml"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ],
   "vulnerabilityAlerts": {
