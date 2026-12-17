@@ -129,25 +129,40 @@ func NewInstanceSettings(logger log.Logger) datasource.InstanceFactoryFunc {
 			return nil, err
 		}
 
-		pgxlogger := logger.FromContext(ctx).With("driver", "pgx")
-		tlsManager := newTLSManager(pgxlogger)
-		tlsSettings, err := tlsManager.getTLSSettings(dsInfo)
+		proxyCfg, err := cfg.Proxy()
 		if err != nil {
-			return "", err
-		}
-
-		defer tlsManager.cleanupCertFiles(tlsSettings)
-		cnnstr, err := generateConnectionString(dsInfo, tlsSettings, pgxlogger)
-		if err != nil {
-			return "", err
-		}
-		_, handler, err := newPostgres(ctx, userFacingDefaultError, sqlCfg.RowLimit, jsonData.ResponseLimitBytes, dsInfo, cnnstr, pgxlogger, settings)
-		if err != nil {
-			pgxlogger.Error("Failed connecting to Postgres", "err", err)
 			return nil, err
 		}
-		pgxlogger.Debug("Successfully connected to Postgres")
-		return handler, nil
+		key, err := handlerKey(settings, sqlCfg, userFacingDefaultError, proxyCfg.ClientCfg)
+		if err != nil {
+			return nil, err
+		}
+
+		inst, err := handlers.get(key, func() (*sqleng.DataSourceHandler, error) {
+			pgxlogger := logger.FromContext(ctx).With("driver", "pgx")
+			tlsManager := newTLSManager(pgxlogger)
+			tlsSettings, err := tlsManager.getTLSSettings(dsInfo)
+			if err != nil {
+				return nil, err
+			}
+
+			defer tlsManager.cleanupCertFiles(tlsSettings)
+			cnnstr, err := generateConnectionString(dsInfo, tlsSettings, pgxlogger)
+			if err != nil {
+				return nil, err
+			}
+			_, handler, err := newPostgres(ctx, userFacingDefaultError, sqlCfg.RowLimit, jsonData.ResponseLimitBytes, dsInfo, cnnstr, pgxlogger, settings)
+			if err != nil {
+				pgxlogger.Error("Failed connecting to Postgres", "err", err)
+				return nil, err
+			}
+			pgxlogger.Debug("Successfully connected to Postgres")
+			return handler, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return inst, nil
 	}
 }
 
