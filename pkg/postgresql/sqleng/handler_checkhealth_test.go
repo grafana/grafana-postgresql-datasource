@@ -1,6 +1,7 @@
 package sqleng
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	"github.com/grafana/sqlds/v5/pool"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -62,12 +64,16 @@ func TestErrToHealthCheckResult(t *testing.T) {
 }
 
 func TestCheckHealthPingError(t *testing.T) {
-	pool, err := pgxpool.New(t.Context(), "postgres://grafana@127.0.0.1:1/grafana?connect_timeout=2")
-	if err != nil {
-		t.Fatalf("pgxpool.New() error = %v, want nil", err)
+	openPool := func(ctx context.Context, _ struct{}) (*pgxpool.Pool, error) {
+		return pgxpool.New(ctx, "postgres://grafana@127.0.0.1:1/grafana?connect_timeout=2")
 	}
-	t.Cleanup(pool.Close)
-	handler := &DataSourceHandler{pool: pool, log: backend.NewLoggerWith("logger", "test"), userError: "internal error"}
+	closePool := func(p *pgxpool.Pool) error {
+		p.Close()
+		return nil
+	}
+	pools := pool.New(openPool, closePool, pool.Options{})
+	handler := &DataSourceHandler{pools: pools, log: backend.NewLoggerWith("logger", "test"), userError: "internal error"}
+	t.Cleanup(handler.Dispose)
 
 	tests := []struct {
 		name       string
