@@ -1,5 +1,18 @@
 # Changelog
 
+## [14.1.1](https://github.com/grafana/grafana-postgresql-datasource/compare/v14.1.0...v14.1.1) (2026-12-24)
+
+
+### 🐛 Bug Fixes
+
+* **deps:** bump Go to 1.27.5 and plugin-ci-workflows to v13.0.2 ([#241](https://github.com/grafana/grafana-postgresql-datasource/issues/241)) ([4c90e90](https://github.com/grafana/grafana-postgresql-datasource/commit/4c90e905083f2a7c22343b6ff436dc1a1f53126e))
+* return the connection error from a health check with no user ([#228](https://github.com/grafana/grafana-postgresql-datasource/issues/228)) ([0d4ad81](https://github.com/grafana/grafana-postgresql-datasource/commit/0d4ad813d64dc29be21dd2fce40d540b66a84b34))
+
+
+### ✅ Tests
+
+* fix the health check test build ([#240](https://github.com/grafana/grafana-postgresql-datasource/issues/240)) ([0999b0f](https://github.com/grafana/grafana-postgresql-datasource/commit/0999b0f552de039ff8d08daf4ce5ea630929942a))
+
 ## [14.1.0](https://github.com/grafana/grafana-postgresql-datasource/compare/v14.0.0...v14.1.0) (2026-12-08)
 
 
