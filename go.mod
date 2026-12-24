@@ -1,6 +1,6 @@
 module github.com/grafana/grafana-postgresql-datasource
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/grafana/dsconfig/schema v0.0.13
@@ -11,7 +11,7 @@ require (
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098
 )
 
