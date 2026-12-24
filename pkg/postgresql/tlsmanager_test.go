@@ -300,11 +300,11 @@ func TestNewInstanceSettings_FileContentClientCertificate(t *testing.T) {
 
 	instance, err := NewInstanceSettings(log.New())(ctx, settings)
 	require.NoError(t, err)
-	handler, ok := instance.(*sqleng.DataSourceHandler)
+	shared, ok := instance.(*sharedInstance)
 	require.True(t, ok)
-	t.Cleanup(handler.Dispose)
+	t.Cleanup(shared.Dispose)
 
-	require.NoError(t, handler.Ping(ctx))
+	require.NoError(t, shared.Ping(ctx))
 }
 
 func TestPinClientCertificate(t *testing.T) {
