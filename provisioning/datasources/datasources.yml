@@ -94,3 +94,20 @@ datasources:
       postgresVersion: 1500
     secureJsonData:
       password: grafana
+
+  # Gets its password from ~/.pgpass (docker-compose.yaml's pgpass config), which url, user and database must match.
+  # Local-only fixture for tests/pgpass.spec.ts.
+  - name: postgresql-pgpass
+    type: grafana-postgresql-datasource
+    uid: postgresql-pgpass-e2e
+    access: proxy
+    isDefault: false
+    orgId: 1
+    version: 1
+    editable: true
+    url: postgres:5432
+    user: grafana
+    jsonData:
+      database: testdb
+      sslmode: disable
+      postgresVersion: 1500
