@@ -81,6 +81,8 @@ services:
       # Run this build in place of the core plugin with the same ID.
       - source: grafana_custom_ini
         target: /etc/grafana/grafana.ini
+      - source: pgpass
+        target: /usr/share/grafana/.pgpass
     environment:
       # Grafana 13 enabled splashScreen by default; it renders as an overlay that
       # blocks all Playwright interactions. Suppress it unconditionally.
@@ -105,3 +107,10 @@ configs:
     content: |
       [plugin.grafana-postgresql-datasource]
       as_external = true
+
+      [plugins]
+      ; pgx finds ~/.pgpass through $$HOME, which the plugin gets only from forwarded host env vars.
+      forward_host_env_vars = grafana-postgresql-datasource
+  pgpass:
+    content: |
+      postgres:5432:testdb:grafana:grafana
