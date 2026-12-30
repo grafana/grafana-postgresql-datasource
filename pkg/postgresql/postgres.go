@@ -15,6 +15,7 @@ import (
 	"github.com/grafana/grafana-plugin-sdk-go/config"
 	"github.com/grafana/grafana-plugin-sdk-go/data"
 	"github.com/grafana/grafana-plugin-sdk-go/data/sqlutil"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
@@ -53,6 +54,14 @@ func newPostgres(ctx context.Context, userFacingDefaultError string, rowLimit in
 	// (certain socks-proxy related functionality relies on the hostname being preserved)
 	pgxConf.ConnConfig.LookupFunc = func(_ context.Context, host string) ([]string, error) {
 		return []string{host}, nil
+	}
+
+	passfilePath := pgPassfileRefreshPath(dsInfo.DecryptedSecureJSONData["password"] != "")
+	pgxConf.BeforeConnect = func(_ context.Context, cc *pgx.ConnConfig) error {
+		if passfilePath != "" {
+			refreshPGPassfilePassword(passfilePath, &cc.Config)
+		}
+		return nil
 	}
 
 	config := sqleng.DataPluginConfiguration{
